@@ -1,0 +1,108 @@
+name: saga-flight-booking
+
+x-service: &service
+  build: { context: ./backend, target: runtime }
+  init: true # passes stop signals to Node
+  restart: unless-stopped
+  depends_on:
+    postgres: { condition: service_healthy }
+  healthcheck:
+    test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4000/health').then(r => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
+    interval: 5s
+    timeout: 3s
+    retries: 10
+    start_period: 20s
+    start_interval: 1s
+
+services:
+  postgres:
+    image: postgres:18-alpine
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-local-demo-only}
+    volumes:
+      - postgres-data:/var/lib/postgresql
+      - ./docker/create-databases.sql:/docker-entrypoint-initdb.d/create-databases.sql:ro
+    healthcheck:
+      # -h: during first start Postgres only listens on a socket, so this waits for the real start.
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  flight:
+    <<: *service
+    command: ["node", "src/services/main.ts", "flight"]
+    environment:
+      DATABASE_URL: postgres://postgres:${POSTGRES_PASSWORD:-local-demo-only}@postgres:5432/flight
+      DEMO_MODE: "true"
+
+  hotel:
+    <<: *service
+    command: ["node", "src/services/main.ts", "hotel"]
+    environment:
+      DATABASE_URL: postgres://postgres:${POSTGRES_PASSWORD:-local-demo-only}@postgres:5432/hotel
+      DEMO_MODE: "true"
+
+  payment:
+    <<: *service
+    command: ["node", "src/services/main.ts", "payment"]
+    environment:
+      DATABASE_URL: postgres://postgres:${POSTGRES_PASSWORD:-local-demo-only}@postgres:5432/payment
+      DEMO_MODE: "true"
+
+  orchestrator:
+    <<: *service
+    # The script starts the process again after a crash.
+    command: ["sh", "run-forever.sh", "node", "src/orchestrator/main.ts"]
+    depends_on:
+      postgres: { condition: service_healthy }
+      flight: { condition: service_healthy }
+      hotel: { condition: service_healthy }
+      payment: { condition: service_healthy }
+    environment:
+      DATABASE_URL: postgres://postgres:${POSTGRES_PASSWORD:-local-demo-only}@postgres:5432/orchestrator
+      FLIGHT_URL: http://flight:4000
+      HOTEL_URL: http://hotel:4000
+      PAYMENT_URL: http://payment:4000
+      DEMO_MODE: "true"
+      STEP_DELAY_MS: ${STEP_DELAY_MS:-1500}
+      CALL_TIMEOUT_MS: ${CALL_TIMEOUT_MS:-1500}
+      MAX_STEP_ATTEMPTS: ${MAX_STEP_ATTEMPTS:-3}
+      MAX_UNDO_ATTEMPTS: ${MAX_UNDO_ATTEMPTS:-4}
+      RESTART_DELAY_SECONDS: ${RESTART_DELAY_SECONDS:-4}
+
+  web:
+    build: ./web
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${WEB_PORT:-8080}:8080" # only this computer can open it
+    depends_on:
+      orchestrator: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 10s
+      start_interval: 1s
+
+  # Run by hand: docker compose run --rm --build tests
+  tests:
+    build: { context: ./backend, target: tests }
+    profiles: [tools]
+    depends_on:
+      postgres: { condition: service_healthy }
+    environment:
+      TEST_DATABASE_URL: postgres://postgres:${POSTGRES_PASSWORD:-local-demo-only}@postgres:5432/postgres
+
+  # Run by hand while the project is up: docker compose run --rm demo
+  demo:
+    build: { context: ./backend, target: runtime }
+    init: true
+    profiles: [tools]
+    command: ["node", "scripts/demo.ts"]
+    environment:
+      BASE_URL: http://web:8080
+
+volumes:
+  postgres-data:
