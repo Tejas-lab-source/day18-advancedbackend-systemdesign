@@ -1,0 +1,44 @@
+name: CI
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+
+jobs:
+  check-code:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        folder: [backend, web]
+    defaults:
+      run:
+        working-directory: ${{ matrix.folder }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: npm
+          cache-dependency-path: ${{ matrix.folder }}/package-lock.json
+      - run: npm ci
+      - run: npx tsc
+
+  tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Core logic, failures, real crashes, last seat
+        run: docker compose run --rm --build tests
+
+  failure-demo:
+    runs-on: ubuntu-latest
+    env:
+      STEP_DELAY_MS: 200 # faster than the video version
+    steps:
+      - uses: actions/checkout@v7
+      - run: docker compose up -d --build --wait
+      - name: Payment failure, orchestrator crash, 50 bookings for one seat
+        run: docker compose run --rm --build demo
+      - if: failure()
+        run: docker compose logs
