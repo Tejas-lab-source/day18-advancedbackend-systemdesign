@@ -1,0 +1,23 @@
+{
+  "name": "saga-flight-booking-backend",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "typecheck": "tsc",
+    "test": "node --test --test-reporter=spec --test-timeout=60000 test/*.test.ts",
+    "demo": "node scripts/demo.ts"
+  },
+  "dependencies": {
+    "express": "5.3.0",
+    "pg": "8.23.1"
+  },
+  "devDependencies": {
+    "@types/express": "5.0.6",
+    "@types/node": "26.6.12",
+    "@types/pg": "8.23.1",
+    "typescript": "7.1.2"
+  }
+}
